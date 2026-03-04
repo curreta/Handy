@@ -52,6 +52,14 @@ pub fn handle_shortcut_event(
         return;
     };
 
+    // Clip buffer: fire on press only, bypass coordinator (no recording state machine)
+    if binding_id == "clip_buffer" {
+        if is_pressed {
+            action.start(app, binding_id, hotkey_string);
+        }
+        return;
+    }
+
     // Cancel binding: only fires when recording and key is pressed
     if binding_id == "cancel" {
         let audio_manager = app.state::<Arc<AudioRecordingManager>>();

@@ -29,6 +29,7 @@ use env_filter::Builder as EnvFilterBuilder;
 use managers::audio::AudioRecordingManager;
 use managers::history::HistoryManager;
 use managers::model::ModelManager;
+use managers::ring_buffer::RingBufferManager;
 use managers::transcription::TranscriptionManager;
 #[cfg(unix)]
 use signal_hook::consts::{SIGUSR1, SIGUSR2};
@@ -159,11 +160,14 @@ fn initialize_core_logic(app_handle: &AppHandle) {
     // Apply accelerator preferences before any model loads
     managers::transcription::apply_accelerator_settings(app_handle);
 
+    let ring_buffer_manager = Arc::new(RingBufferManager::new(app_handle));
+
     // Add managers to Tauri's managed state
     app_handle.manage(recording_manager.clone());
     app_handle.manage(model_manager.clone());
     app_handle.manage(transcription_manager.clone());
     app_handle.manage(history_manager.clone());
+    app_handle.manage(ring_buffer_manager.clone());
 
     // Note: Shortcuts are NOT initialized here.
     // The frontend is responsible for calling the `initialize_shortcuts` command
@@ -290,6 +294,18 @@ fn initialize_core_logic(app_handle: &AppHandle) {
         let _ = autostart_manager.disable();
     }
 
+    // Auto-start ring buffer if enabled
+    let settings = settings::get_settings(app_handle);
+    if settings.ring_buffer_enabled {
+        if let Err(e) = ring_buffer_manager.start() {
+            log::error!("Failed to auto-start ring buffer: {e}");
+        } else if settings.ring_buffer_system_audio {
+            if let Err(e) = ring_buffer_manager.start_system_audio() {
+                log::warn!("Failed to auto-start ring buffer system audio: {e}");
+            }
+        }
+    }
+
     // Create the recording overlay window (hidden by default)
     utils::create_recording_overlay(app_handle);
 }
@@ -368,6 +384,9 @@ pub fn run(cli_args: CliArgs) {
             shortcut::change_keyboard_implementation_setting,
             shortcut::get_keyboard_implementation,
             shortcut::change_show_tray_icon_setting,
+            shortcut::change_ring_buffer_enabled_setting,
+            shortcut::change_ring_buffer_duration_setting,
+            shortcut::change_ring_buffer_system_audio_setting,
             shortcut::change_whisper_accelerator_setting,
             shortcut::change_ort_accelerator_setting,
             shortcut::change_whisper_gpu_device,
@@ -487,6 +506,10 @@ pub fn run(cli_args: CliArgs) {
                 signal_handle::send_transcription_input(app, "transcribe_with_post_process", "CLI");
             } else if args.iter().any(|a| a == "--cancel") {
                 crate::utils::cancel_current_operation(app);
+            } else if args.iter().any(|a| a == "--clip-buffer") {
+                if let Some(action) = crate::actions::ACTION_MAP.get("clip_buffer") {
+                    action.start(app, "clip_buffer", "CLI");
+                }
             } else {
                 show_main_window(app);
             }

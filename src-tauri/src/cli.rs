@@ -23,6 +23,10 @@ pub struct CliArgs {
     #[arg(long)]
     pub cancel: bool,
 
+    /// Clip and transcribe the ring buffer contents (sent to running instance)
+    #[arg(long)]
+    pub clip_buffer: bool,
+
     /// Enable debug mode with verbose logging
     #[arg(long)]
     pub debug: bool,

@@ -139,6 +139,12 @@ const settingUpdaters: {
     commands.changeAppendTrailingSpaceSetting(value as boolean),
   log_level: (value) => commands.setLogLevel(value as any),
   app_language: (value) => commands.changeAppLanguageSetting(value as string),
+  ring_buffer_enabled: (value) =>
+    commands.changeRingBufferEnabledSetting(value as boolean),
+  ring_buffer_duration_minutes: (value) =>
+    commands.changeRingBufferDurationSetting(value as number),
+  ring_buffer_system_audio: (value) =>
+    commands.changeRingBufferSystemAudioSetting(value as boolean),
   experimental_enabled: (value) =>
     commands.changeExperimentalEnabledSetting(value as boolean),
   lazy_stream_close: (value) =>

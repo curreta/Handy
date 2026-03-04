@@ -29,4 +29,5 @@ export { StartHidden } from "./StartHidden";
 export { HistoryLimit } from "./HistoryLimit";
 export { RecordingRetentionPeriodSelector } from "./RecordingRetentionPeriod";
 export { AutostartToggle } from "./AutostartToggle";
+export { RingBufferSettings } from "./RingBufferSettings";
 export { UpdateChecksToggle } from "./UpdateChecksToggle";

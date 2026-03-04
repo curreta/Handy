@@ -4,6 +4,7 @@ use crate::audio_feedback::{play_feedback_sound, play_feedback_sound_blocking, S
 use crate::audio_toolkit::{is_microphone_access_denied, is_no_input_device_error};
 use crate::managers::audio::AudioRecordingManager;
 use crate::managers::history::HistoryManager;
+use crate::managers::ring_buffer::RingBufferManager;
 use crate::managers::transcription::TranscriptionManager;
 use crate::settings::{get_settings, AppSettings, APPLE_INTELLIGENCE_PROVIDER_ID};
 use crate::shortcut;
@@ -632,6 +633,162 @@ impl ShortcutAction for TranscribeAction {
     }
 }
 
+/// Shared transcription → post-process → history → paste pipeline.
+/// Used by both TranscribeAction::stop and ClipBufferAction.
+pub(crate) async fn transcribe_and_output(
+    ah: AppHandle,
+    samples: Vec<f32>,
+    tm: Arc<TranscriptionManager>,
+    hm: Arc<HistoryManager>,
+    post_process: bool,
+) {
+    let transcription_time = Instant::now();
+    let samples_clone = samples.clone();
+    match tm.transcribe(samples) {
+        Ok(transcription) => {
+            debug!(
+                "Transcription completed in {:?}: '{}'",
+                transcription_time.elapsed(),
+                transcription
+            );
+            if !transcription.is_empty() {
+                let settings = get_settings(&ah);
+                let mut final_text = transcription.clone();
+                let mut post_processed_text: Option<String> = None;
+                let mut post_process_prompt: Option<String> = None;
+
+                if let Some(converted_text) =
+                    maybe_convert_chinese_variant(&settings, &transcription).await
+                {
+                    final_text = converted_text;
+                }
+
+                if post_process {
+                    show_processing_overlay(&ah);
+                }
+                let processed = if post_process {
+                    post_process_transcription(&settings, &final_text).await
+                } else {
+                    None
+                };
+                if let Some(processed_text) = processed {
+                    post_processed_text = Some(processed_text.clone());
+                    final_text = processed_text;
+
+                    if let Some(prompt_id) = &settings.post_process_selected_prompt_id {
+                        if let Some(prompt) = settings
+                            .post_process_prompts
+                            .iter()
+                            .find(|p| &p.id == prompt_id)
+                        {
+                            post_process_prompt = Some(prompt.prompt.clone());
+                        }
+                    }
+                } else if final_text != transcription {
+                    post_processed_text = Some(final_text.clone());
+                }
+
+                let hm_clone = Arc::clone(&hm);
+                let transcription_for_history = transcription.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = hm_clone
+                        .save_transcription(
+                            samples_clone,
+                            transcription_for_history,
+                            post_processed_text,
+                            post_process_prompt,
+                        )
+                        .await
+                    {
+                        error!("Failed to save transcription to history: {}", e);
+                    }
+                });
+
+                let ah_clone = ah.clone();
+                let paste_time = Instant::now();
+                ah.run_on_main_thread(move || {
+                    match utils::paste(final_text, ah_clone.clone()) {
+                        Ok(()) => debug!("Text pasted successfully in {:?}", paste_time.elapsed()),
+                        Err(e) => error!("Failed to paste transcription: {}", e),
+                    }
+                    utils::hide_recording_overlay(&ah_clone);
+                    change_tray_icon(&ah_clone, TrayIconState::Idle);
+                })
+                .unwrap_or_else(|e| {
+                    error!("Failed to run paste on main thread: {:?}", e);
+                    utils::hide_recording_overlay(&ah);
+                    change_tray_icon(&ah, TrayIconState::Idle);
+                });
+            } else {
+                utils::hide_recording_overlay(&ah);
+                change_tray_icon(&ah, TrayIconState::Idle);
+            }
+        }
+        Err(err) => {
+            debug!("Transcription error: {}", err);
+            utils::hide_recording_overlay(&ah);
+            change_tray_icon(&ah, TrayIconState::Idle);
+        }
+    }
+}
+
+// Clip Buffer Action
+struct ClipBufferAction;
+
+impl ShortcutAction for ClipBufferAction {
+    fn start(&self, app: &AppHandle, _binding_id: &str, _shortcut_str: &str) {
+        debug!("ClipBufferAction::start called");
+
+        let rbm = match app.try_state::<Arc<RingBufferManager>>() {
+            Some(rbm) => Arc::clone(&rbm),
+            None => {
+                warn!("RingBufferManager not initialized");
+                return;
+            }
+        };
+
+        if !rbm.is_enabled() {
+            warn!("Ring buffer is not enabled");
+            return;
+        }
+
+        // Initiate model load
+        let tm = Arc::clone(&app.state::<Arc<TranscriptionManager>>());
+        tm.initiate_model_load();
+
+        change_tray_icon(app, TrayIconState::Transcribing);
+        show_transcribing_overlay(app);
+
+        let ah = app.clone();
+        let hm = Arc::clone(&app.state::<Arc<HistoryManager>>());
+        let settings = get_settings(app);
+        let duration_secs = settings.ring_buffer_duration_minutes * 60;
+        // Always post-process clip buffer output when a provider is configured
+        let post_process = settings.active_post_process_provider().is_some()
+            && settings.post_process_selected_prompt_id.is_some();
+
+        tauri::async_runtime::spawn(async move {
+            let _guard = FinishGuard(ah.clone());
+
+            match rbm.clip(duration_secs) {
+                Ok(samples) => {
+                    debug!("Ring buffer clip: {} samples", samples.len());
+                    transcribe_and_output(ah, samples, tm, hm, post_process).await;
+                }
+                Err(e) => {
+                    error!("Ring buffer clip failed: {}", e);
+                    utils::hide_recording_overlay(&ah);
+                    change_tray_icon(&ah, TrayIconState::Idle);
+                }
+            }
+        });
+    }
+
+    fn stop(&self, _app: &AppHandle, _binding_id: &str, _shortcut_str: &str) {
+        // Clip is instant, not press-and-hold — stop is a no-op
+    }
+}
+
 // Cancel Action
 struct CancelAction;
 
@@ -684,6 +841,10 @@ pub static ACTION_MAP: Lazy<HashMap<String, Arc<dyn ShortcutAction>>> = Lazy::ne
     map.insert(
         "cancel".to_string(),
         Arc::new(CancelAction) as Arc<dyn ShortcutAction>,
+    );
+    map.insert(
+        "clip_buffer".to_string(),
+        Arc::new(ClipBufferAction) as Arc<dyn ShortcutAction>,
     );
     map.insert(
         "test".to_string(),

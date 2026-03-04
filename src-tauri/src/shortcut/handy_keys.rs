@@ -433,6 +433,16 @@ pub fn init_shortcuts(app: &AppHandle) -> Result<(), String> {
         if id == "cancel" {
             continue;
         }
+        // Skip clip_buffer unless ring buffer is enabled and binding is non-empty
+        if id == "clip_buffer" {
+            if !user_settings.ring_buffer_enabled {
+                continue;
+            }
+            let binding = user_settings.bindings.get(&id).unwrap_or(&default_binding);
+            if binding.current_binding.is_empty() {
+                continue;
+            }
+        }
         // Skip post-processing shortcut when the feature is disabled
         if id == "transcribe_with_post_process" && !user_settings.post_process_enabled {
             continue;

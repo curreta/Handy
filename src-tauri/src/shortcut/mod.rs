@@ -360,8 +360,8 @@ fn unregister_all_shortcuts(app: &AppHandle, implementation: KeyboardImplementat
     let bindings = settings::get_bindings(app);
 
     for (id, binding) in bindings {
-        // Skip cancel shortcut as it's dynamically registered
-        if id == "cancel" {
+        // Skip cancel and clip_buffer shortcuts as they're dynamically registered
+        if id == "cancel" || id == "clip_buffer" {
             continue;
         }
 
@@ -392,6 +392,20 @@ fn register_all_shortcuts_for_implementation(
         // Skip cancel shortcut as it's dynamically registered
         if id == "cancel" {
             continue;
+        }
+
+        // Skip clip_buffer unless ring buffer is enabled and binding is non-empty
+        if id == "clip_buffer" {
+            if !current_settings.ring_buffer_enabled {
+                continue;
+            }
+            let binding = current_settings
+                .bindings
+                .get(id)
+                .unwrap_or(default_binding);
+            if binding.current_binding.is_empty() {
+                continue;
+            }
         }
 
         // Skip post-processing shortcut when the feature is disabled
@@ -1147,4 +1161,93 @@ pub fn change_whisper_gpu_device(app: AppHandle, device: i32) -> Result<(), Stri
 #[specta::specta]
 pub fn get_available_accelerators() -> crate::managers::transcription::AvailableAccelerators {
     crate::managers::transcription::get_available_accelerators()
+}
+
+// ============================================================================
+// Ring Buffer Settings Commands
+// ============================================================================
+
+#[tauri::command]
+#[specta::specta]
+pub fn change_ring_buffer_enabled_setting(app: AppHandle, enabled: bool) -> Result<(), String> {
+    use crate::managers::ring_buffer::RingBufferManager;
+    use std::sync::Arc;
+
+    let mut settings = settings::get_settings(&app);
+    settings.ring_buffer_enabled = enabled;
+    settings::write_settings(&app, settings.clone());
+
+    if let Some(rbm) = app.try_state::<Arc<RingBufferManager>>() {
+        if enabled {
+            rbm.start()?;
+            // Also start system audio if enabled
+            if settings.ring_buffer_system_audio {
+                if let Err(e) = rbm.start_system_audio() {
+                    warn!("Failed to start system audio capture: {}", e);
+                }
+            }
+            // Register the clip_buffer shortcut if it has a binding
+            if let Some(binding) = settings.bindings.get("clip_buffer").cloned() {
+                if !binding.current_binding.is_empty() {
+                    let _ = register_shortcut(&app, binding);
+                }
+            }
+        } else {
+            rbm.stop();
+            rbm.stop_system_audio();
+            // Unregister the clip_buffer shortcut
+            if let Some(binding) = settings.bindings.get("clip_buffer").cloned() {
+                if !binding.current_binding.is_empty() {
+                    let _ = unregister_shortcut(&app, binding);
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn change_ring_buffer_duration_setting(app: AppHandle, minutes: u32) -> Result<(), String> {
+    use crate::managers::ring_buffer::RingBufferManager;
+    use std::sync::Arc;
+
+    let clamped = minutes.clamp(1, 30);
+
+    let mut settings = settings::get_settings(&app);
+    settings.ring_buffer_duration_minutes = clamped;
+    settings::write_settings(&app, settings);
+
+    if let Some(rbm) = app.try_state::<Arc<RingBufferManager>>() {
+        rbm.update_buffer_duration(clamped);
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn change_ring_buffer_system_audio_setting(
+    app: AppHandle,
+    enabled: bool,
+) -> Result<(), String> {
+    use crate::managers::ring_buffer::RingBufferManager;
+    use std::sync::Arc;
+
+    let mut settings = settings::get_settings(&app);
+    settings.ring_buffer_system_audio = enabled;
+    settings::write_settings(&app, settings.clone());
+
+    if let Some(rbm) = app.try_state::<Arc<RingBufferManager>>() {
+        if rbm.is_enabled() {
+            if enabled {
+                rbm.start_system_audio()?;
+            } else {
+                rbm.stop_system_audio();
+            }
+        }
+    }
+
+    Ok(())
 }

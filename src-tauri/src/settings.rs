@@ -408,6 +408,12 @@ pub struct AppSettings {
     #[serde(default = "default_app_language")]
     pub app_language: String,
     #[serde(default)]
+    pub ring_buffer_enabled: bool,
+    #[serde(default = "default_ring_buffer_duration_minutes")]
+    pub ring_buffer_duration_minutes: u32,
+    #[serde(default)]
+    pub ring_buffer_system_audio: bool,
+    #[serde(default)]
     pub experimental_enabled: bool,
     #[serde(default)]
     pub lazy_stream_close: bool,
@@ -640,6 +646,10 @@ fn default_whisper_gpu_device() -> i32 {
     -1 // auto
 }
 
+fn default_ring_buffer_duration_minutes() -> u32 {
+    5
+}
+
 fn default_typing_tool() -> TypingTool {
     TypingTool::Auto
 }
@@ -753,6 +763,16 @@ pub fn get_default_settings() -> AppSettings {
             current_binding: "escape".to_string(),
         },
     );
+    bindings.insert(
+        "clip_buffer".to_string(),
+        ShortcutBinding {
+            id: "clip_buffer".to_string(),
+            name: "Clip Buffer".to_string(),
+            description: "Clip and transcribe the ring buffer contents.".to_string(),
+            default_binding: "".to_string(),
+            current_binding: "".to_string(),
+        },
+    );
 
     AppSettings {
         bindings,
@@ -792,6 +812,9 @@ pub fn get_default_settings() -> AppSettings {
         mute_while_recording: false,
         append_trailing_space: false,
         app_language: default_app_language(),
+        ring_buffer_enabled: false,
+        ring_buffer_duration_minutes: default_ring_buffer_duration_minutes(),
+        ring_buffer_system_audio: false,
         experimental_enabled: false,
         lazy_stream_close: false,
         keyboard_implementation: KeyboardImplementation::default(),

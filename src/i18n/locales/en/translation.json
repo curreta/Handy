@@ -176,6 +176,10 @@
           "transcribe_with_post_process": {
             "name": "Post-Processing Hotkey",
             "description": "Optional: A dedicated hotkey that always applies AI post-processing to your transcription."
+          },
+          "clip_buffer": {
+            "name": "Clip Buffer Hotkey",
+            "description": "Clip and transcribe the ring buffer contents."
           }
         },
         "errors": {
@@ -507,6 +511,19 @@
       "recordingBuffer": {
         "title": "Extra Recording Buffer",
         "description": "Extra time (in milliseconds) to keep recording after you release the key, to capture trailing audio. 0 = no extra buffer."
+      },
+      "ringBuffer": {
+        "label": "Ring Buffer",
+        "description": "Continuously record audio into a ring buffer for clip-and-transcribe.",
+        "duration": {
+          "title": "Buffer Duration",
+          "description": "How many minutes of audio to keep in the ring buffer.",
+          "minutes": "{{count}} min"
+        },
+        "systemAudio": {
+          "label": "Capture System Audio",
+          "description": "Also capture system audio via PipeWire (Linux only)."
+        }
       }
     },
     "about": {
