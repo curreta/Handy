@@ -268,7 +268,7 @@ impl RingBufferManager {
         let mic_samples = self.mic_buffer.clip_last(duration_secs);
 
         if mic_samples.is_empty() {
-            return Err("No audio in ring buffer".to_string());
+            return Err("No audio in replay buffer".to_string());
         }
 
         // Mix with system audio on Linux
@@ -327,7 +327,7 @@ impl RingBufferManager {
         }
 
         if speech_samples.is_empty() {
-            return Err("No speech detected in ring buffer clip".to_string());
+            return Err("No speech detected in replay buffer clip".to_string());
         }
 
         // Pad very short clips for Whisper

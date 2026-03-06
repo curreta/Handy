@@ -9,48 +9,55 @@ use log::{debug, warn};
 use super::resampler::FrameResampler;
 use super::ring_buffer::AudioRingBuffer;
 
-/// Captures system audio on Linux via `pw-record` subprocess writing raw PCM to stdout.
+/// Captures system audio on Linux via `parec` (PulseAudio-compatible recorder)
+/// targeting the default sink's monitor source.
 pub struct PipeWireCapture {
     child: Option<Child>,
     worker: Option<JoinHandle<()>>,
 }
 
 impl PipeWireCapture {
-    /// Spawn `pw-record` targeting the default monitor source and push captured
-    /// audio into the provided ring buffer. Audio is captured as s16 @ 48kHz mono
+    /// Spawn `parec` targeting the default sink's monitor source and push captured
+    /// audio into the provided ring buffer. Audio is captured as s16le @ 48kHz mono
     /// and resampled to 16kHz f32 before being stored.
     pub fn start(buffer: Arc<AudioRingBuffer>) -> Result<Self, String> {
-        // Check that pw-record is available
-        Command::new("pw-record")
-            .arg("--version")
-            .stdout(Stdio::null())
+        // Find the default audio sink and derive its monitor source name
+        let monitor_device = Command::new("pactl")
+            .arg("get-default-sink")
+            .stdout(Stdio::piped())
             .stderr(Stdio::null())
-            .status()
+            .output()
             .map_err(|_| {
-                "pw-record not found. Install pipewire to capture system audio.".to_string()
+                "pactl not found. Install pipewire-pulse to capture system audio.".to_string()
+            })
+            .and_then(|out| {
+                let sink = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if sink.is_empty() {
+                    Err("No default audio sink found".to_string())
+                } else {
+                    Ok(format!("{sink}.monitor"))
+                }
             })?;
 
-        let mut child = Command::new("pw-record")
+        debug!("System audio capture targeting: {monitor_device}");
+
+        let mut child = Command::new("parec")
             .args([
-                "--target",
-                "0",
-                "--format",
-                "s16",
-                "--rate",
-                "48000",
-                "--channels",
-                "1",
-                "-",
+                &format!("--device={monitor_device}"),
+                "--format=s16le",
+                "--rate=48000",
+                "--channels=1",
+                "--raw",
             ])
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn()
-            .map_err(|e| format!("Failed to spawn pw-record: {e}"))?;
+            .map_err(|e| format!("Failed to spawn parec: {e}"))?;
 
         let stdout = child
             .stdout
             .take()
-            .ok_or("Failed to capture pw-record stdout")?;
+            .ok_or("Failed to capture parec stdout")?;
 
         let worker = thread::Builder::new()
             .name("pipewire-capture".into())
@@ -99,7 +106,7 @@ fn pipewire_worker(mut stdout: impl Read, buffer: Arc<AudioRingBuffer>) {
     loop {
         match stdout.read(&mut raw_buf) {
             Ok(0) => {
-                debug!("pw-record stdout closed");
+                debug!("parec stdout closed");
                 break;
             }
             Ok(n) => {
@@ -121,7 +128,7 @@ fn pipewire_worker(mut stdout: impl Read, buffer: Arc<AudioRingBuffer>) {
             }
             Err(e) => {
                 if e.kind() != std::io::ErrorKind::Interrupted {
-                    warn!("pw-record read error: {e}");
+                    warn!("parec read error: {e}");
                     break;
                 }
             }
